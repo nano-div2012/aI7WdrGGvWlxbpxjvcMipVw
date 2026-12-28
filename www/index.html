@@ -1,11 +1,728 @@
 <!DOCTYPE html>
-<html>
+<html lang="ms">
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-    <meta http-equiv="Refresh" content="0; url='https://example.com/'" />
-    <script>window.location.replace("https://example.com/");</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Gate v7</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:#0d1117; color:#c9d1d9;
+         display:flex; flex-direction:column; align-items:center; padding:14px; gap:12px;
+         min-height:100vh; }
+  h1 { font-size:17px; margin:0; letter-spacing:1px; }
+  .panel { width:100%; max-width:720px; background:#161b22; border:1px solid #30363d;
+           border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .panel h2 { font-size:14px; margin:0; color:#8b949e; font-weight:600; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input { padding:10px 12px; font-size:15px; border-radius:6px; border:1px solid #30363d;
+          background:#0d1117; color:#c9d1d9; flex:1; min-width:120px; }
+  button { padding:9px 16px; border:0; border-radius:6px; background:#1f6feb; color:#fff;
+           font-size:13px; cursor:pointer; }
+  button.green { background:#238636; }
+  button.red { background:#da3633; }
+  button.gray { background:#30363d; }
+  button:disabled { background:#21262d; color:#6e7681; cursor:default; }
+  button.pip { background:#8957e5; }
+  video, img.frame { width:100%; max-width:660px; border-radius:8px; background:#000; display:none; }
+  .status { padding:7px 11px; border-radius:6px; background:#0d1117; font-size:12px;
+            border:1px solid #30363d; }
+  .status.live { background:#1f6feb; color:#fff; border-color:#1f6feb; }
+  .status.err  { background:#5a1e1e; color:#ffa198; border-color:#5a1e1e; }
+  .status.ok   { background:#1f4a2a; color:#a7f3d0; border-color:#1f4a2a; }
+  .status.warn { background:#5a4a1e; color:#ffd8a8; border-color:#5a4a1e; }
+  .hide { display:none !important; }
+  .badge { font-size:10px; padding:3px 8px; border-radius:10px; background:#30363d;
+           color:#8b949e; text-transform:uppercase; letter-spacing:1px; }
+  .paircode { font-size:32px; letter-spacing:10px; font-family:monospace; color:#58a6ff;
+              background:#0d1117; border:1px dashed #30363d; border-radius:8px;
+              padding:14px; text-align:center; user-select:all; }
+  .cam-toggle { display:flex; gap:6px; }
+  .cam-toggle button { flex:1; }
+  .cam-toggle button.active { background:#238636; }
+  .stream-wrap { position:relative; }
+  .stream-wrap .overlay {
+    position:absolute; left:8px; top:8px; font-size:11px; padding:4px 8px;
+    border-radius:6px; background:rgba(0,0,0,0.65); color:#c9d1d9;
+    display:none; pointer-events:none;
+  }
+  .stream-wrap .overlay.show { display:block; }
+  .fps { font-size:11px; color:#8b949e; text-align:right; }
+</style>
 </head>
-<body style="margin:0;padding:0;background-color:#ffffff;display:flex;justify-content:center;align-items:center;height:100vh;font-family:sans-serif;">
-    Redirecting...
+<body>
+  <h1>CAMERA GATE v7</h1>
+
+  <div id="modePanel" class="panel">
+    <h2>Pilih peranan peranti ini</h2>
+    <div class="row">
+      <button class="green" id="pickA">Saya Fon A (Jana Kod + Kawal)</button>
+      <button id="pickB">Saya Fon B (Pair + Stream Kamera)</button>
+    </div>
+    <div class="status">
+      <b>Fon A</b>: jana kod, kawal kamera sendiri, akses kamera Fon B.<br>
+      <b>Fon B</b>: masukkan kod, pair, tekan "Hidupkan Kamera + PiP". Kamera kekal
+      hidup dalam tetingkap PiP walaupun keluar app.
+    </div>
+  </div>
+
+  <!-- ===== FON A ===== -->
+  <div id="panelA" class="panel hide">
+    <div class="row"><h2>Fon A — Pengawal</h2><span class="badge">Fon A</span></div>
+
+    <h2>1. Kod Pairing</h2>
+    <div class="paircode" id="pairCodeA">------</div>
+    <div class="row">
+      <button id="copyCodeBtn" disabled>Copy Kod</button>
+      <button class="red" id="newCodeBtn">Kod Baru</button>
+    </div>
+    <div class="status" id="codeStatus">menyambung...</div>
+
+    <h2>2. Kamera Sendiri</h2>
+    <div class="cam-toggle">
+      <button id="selfFrontBtn">Depan</button>
+      <button id="selfBackBtn">Belakang</button>
+    </div>
+    <div class="row">
+      <button class="green" id="selfStartBtn">Hidupkan</button>
+      <button class="red" id="selfStopBtn" disabled>Matikan</button>
+    </div>
+    <div class="status" id="selfStatus">kamera sendiri belum dihidupkan</div>
+    <video id="selfPreview" playsinline muted></video>
+
+    <h2>3. Kamera Fon B (selepas pairing)</h2>
+    <div class="cam-toggle">
+      <button id="remoteFrontBtn">Depan</button>
+      <button id="remoteBackBtn">Belakang</button>
+    </div>
+    <div class="row">
+      <button class="red" id="remoteStopBtn" disabled>Stop Kamera Fon B</button>
+    </div>
+    <div class="status" id="remoteStatus">belum pairing</div>
+    <div class="stream-wrap">
+      <img id="remoteFrame" class="frame" alt="kamera Fon B">
+      <div class="overlay" id="remoteOverlay">di latar belakang — frame terakhir</div>
+    </div>
+    <div class="fps" id="remoteFps"></div>
+  </div>
+
+  <!-- ===== FON B ===== -->
+  <div id="panelB" class="panel hide">
+    <div class="row"><h2>Fon B — Sasaran</h2><span class="badge">Fon B</span></div>
+
+    <h2>1. Masukkan Kod Pairing</h2>
+    <div class="row">
+      <input id="pairInputB" type="text" placeholder="KOD DARI FON A"
+             maxlength="6" autocomplete="off"
+             style="letter-spacing:6px;text-align:center;text-transform:uppercase;">
+      <button id="pairBtnB">Pair</button>
+    </div>
+    <div class="status" id="pairStatusB">masukkan kod dari Fon A</div>
+
+    <h2>2. Kamera Fon B</h2>
+    <div class="cam-toggle">
+      <button id="bFrontBtn">Depan</button>
+      <button id="bBackBtn">Belakang</button>
+    </div>
+    <div class="row">
+      <button class="green" id="bStartBtn" disabled>Hidupkan Kamera</button>
+      <button class="pip" id="bPipBtn" disabled>PiP (Kekal Bila Keluar)</button>
+      <button class="red" id="bStopBtn" disabled>Matikan Kamera</button>
+    </div>
+    <div class="status" id="bStatus">kamera belum dihidupkan</div>
+    <div class="status" id="bPipStatus">PiP belum aktif</div>
+    <video id="bPreview" playsinline muted autoplay></video>
+  </div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+/* =====================================================================
+   CAMERA GATE v7
+   Perubahan utama:
+   - Fon B: kamera + MediaRecorder (WebM chunk) + PiP.
+     PiP = Picture-in-Picture API. Bila pengguna tekan Home / keluar app,
+     tetingkap PiP kekal terapung, tab tidak dibekukan OS, MediaRecorder
+     terus berjalan, stream terus ke Fon A.
+   - Fon B: Wake Lock (screen) + audio track dummy (supaya PiP tidak
+     dimatikan oleh OS) + visibilitychange.
+   - Fon A: MediaSource + frame cache. Jika stream terputus (PiP ditutup
+     atau kamera dimatikan), frame terakhir kekal + label.
+   - Fon B: jika PiP tidak disokong, fallback ke "documentPictureInPicture"
+     atau amaran.
+   ===================================================================== */
+
+const $ = (id) => document.getElementById(id);
+const CODE_PREFIX = "cg7-";
+const CODE_LEN = 6;
+const HEARTBEAT_MS = 1000;
+const STALE_MS = 4000;
+const RECORDER_MIME = "video/webm;codecs=vp8";
+
+let role = null;
+let peer = null;
+let conn = null;
+let myCode = null;
+
+/* ---------- Utiliti ---------- */
+function genCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let c = "";
+  for (let i = 0; i < CODE_LEN; i++) c += chars[Math.floor(Math.random() * chars.length)];
+  return c;
+}
+function peerIdFromCode(code) { return CODE_PREFIX + code.toUpperCase(); }
+
+/* ---------- Wake Lock ---------- */
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ("wakeLock" in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    }
+  } catch (e) {}
+}
+
+/* =====================================================================
+   FON A
+   ===================================================================== */
+function startFonA() {
+  role = "A";
+  $("modePanel").classList.add("hide");
+  $("panelA").classList.remove("hide");
+  createHost();
+}
+
+function createHost() {
+  if (peer) { try { peer.destroy(); } catch(e){} peer = null; }
+  if (conn) { try { conn.close(); } catch(e){} conn = null; }
+  clearRemote();
+
+  myCode = genCode();
+  const id = peerIdFromCode(myCode);
+
+  $("pairCodeA").textContent = myCode;
+  $("copyCodeBtn").disabled = false;
+  $("codeStatus").textContent = "menyambung broker...";
+  $("codeStatus").className = "status";
+
+  peer = new Peer(id, { debug: 1 });
+  peer.on("open", () => {
+    $("codeStatus").textContent = "kod aktif — copy dan masukkan di Fon B";
+    $("codeStatus").className = "status ok";
+  });
+  peer.on("connection", (c) => { conn = c; setupConnA(c); });
+  peer.on("error", (err) => {
+    if (err.type === "unavailable-id") createHost();
+    else {
+      $("codeStatus").textContent = "ralat: " + err.type;
+      $("codeStatus").className = "status err";
+    }
+  });
+  peer.on("disconnected", () => { if (peer && !peer.destroyed) peer.reconnect(); });
+}
+
+/* ---------- Fon A terima stream chunk WebM ---------- */
+let aMediaSource = null;
+let aSourceBuffer = null;
+let aVideoEl = null;
+let aQueue = [];
+let lastFrameTime = 0;
+let heartbeatTimer = null;
+let isBackground = false;
+let remoteStreamActive = false;
+
+function setupConnA(c) {
+  c.on("open", () => {
+    $("remoteStatus").textContent = "Fon B paired — menunggu kamera...";
+    $("remoteStatus").className = "status ok";
+    startHeartbeatWatchA();
+  });
+
+  c.on("data", (data) => {
+    if (!data) return;
+
+    if (data instanceof Uint8Array || data instanceof ArrayBuffer) {
+      if (!isBackground) {
+        pushChunk(data);
+        lastFrameTime = Date.now();
+        remoteStreamActive = true;
+        showStreamUI(true);
+      }
+      return;
+    }
+
+    if (typeof data === "object") {
+      const t = data.type;
+      if (t === "camera_on") {
+        $("remoteStatus").textContent = `Fon B kamera on (${data.facing})`;
+        $("remoteStatus").className = "status ok";
+        $("remoteStopBtn").disabled = false;
+        remoteStreamActive = true;
+        showStreamUI(true);
+      } else if (t === "camera_off") {
+        clearRemote();
+      } else if (t === "heartbeat") {
+        lastFrameTime = Date.now();
+        if (isBackground) markActiveA();
+      } else if (t === "bg") {
+        markBackgroundA("Fon B di latar belakang");
+      } else if (t === "resume") {
+        markActiveA();
+      } else if (t === "status") {
+        $("remoteStatus").textContent = data.msg;
+        $("remoteStatus").className = "status";
+      }
+    }
+  });
+
+  c.on("close", () => {
+    clearRemote();
+    $("remoteStatus").textContent = "Fon B terputus";
+    $("remoteStatus").className = "status err";
+    stopHeartbeatWatchA();
+  });
+
+  c.on("error", (err) => {
+    $("remoteStatus").textContent = "ralat: " + err;
+    $("remoteStatus").className = "status err";
+  });
+}
+
+function initMediaSourceA() {
+  if (aVideoEl) return;
+  aVideoEl = document.createElement("video");
+  aVideoEl.muted = true;
+  aVideoEl.playsInline = true;
+  aVideoEl.autoplay = true;
+  aVideoEl.style.display = "none";
+  document.body.appendChild(aVideoEl);
+
+  aMediaSource = new MediaSource();
+  aVideoEl.src = URL.createObjectURL(aMediaSource);
+  aMediaSource.addEventListener("sourceopen", () => {
+    try {
+      aSourceBuffer = aMediaSource.addSourceBuffer(RECORDER_MIME);
+      aSourceBuffer.mode = "segments";
+      aSourceBuffer.addEventListener("updateend", () => flushQueueA());
+    } catch (e) {
+      try {
+        aSourceBuffer = aMediaSource.addSourceBuffer("video/webm");
+      } catch (_) {}
+    }
+  });
+
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  function drawLoop() {
+    if (aVideoEl && aVideoEl.readyState >= 2) {
+      if (canvas.width !== aVideoEl.videoWidth) {
+        canvas.width = aVideoEl.videoWidth;
+        canvas.height = aVideoEl.videoHeight;
+      }
+      ctx.drawImage(aVideoEl, 0, 0);
+      const img = $("remoteFrame");
+      img.src = canvas.toDataURL("image/jpeg", 0.55);
+      img.style.display = "block";
+    }
+    requestAnimationFrame(drawLoop);
+  }
+  drawLoop();
+}
+
+function pushChunk(data) {
+  if (!aSourceBuffer) initMediaSourceA();
+  aQueue.push(new Uint8Array(data));
+  flushQueueA();
+}
+
+function flushQueueA() {
+  if (!aSourceBuffer || aSourceBuffer.updating || aQueue.length === 0) return;
+  try {
+    aSourceBuffer.appendBuffer(aQueue.shift());
+  } catch (e) { aQueue = []; }
+}
+
+function showStreamUI(show) {
+  if (show) $("remoteFrame").style.display = "block";
+  else $("remoteFrame").style.display = "none";
+}
+
+function markBackgroundA(msg) {
+  isBackground = true;
+  $("remoteOverlay").classList.add("show");
+  $("remoteOverlay").textContent = msg || "di latar belakang — frame terakhir";
+  $("remoteStatus").textContent = "Fon B di latar belakang — papar frame terakhir";
+  $("remoteStatus").className = "status warn";
+}
+
+function markActiveA() {
+  isBackground = false;
+  $("remoteOverlay").classList.remove("show");
+  $("remoteStatus").textContent = "stream Fon B aktif";
+  $("remoteStatus").className = "status live";
+}
+
+function startHeartbeatWatchA() {
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  lastFrameTime = Date.now();
+  heartbeatTimer = setInterval(() => {
+    if (Date.now() - lastFrameTime > STALE_MS) {
+      if (!isBackground && remoteStreamActive) {
+        markBackgroundA("Fon B di latar belakang — frame terakhir");
+      }
+    }
+  }, 1000);
+}
+function stopHeartbeatWatchA() {
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+}
+
+function clearRemote() {
+  remoteStreamActive = false;
+  isBackground = false;
+  $("remoteFrame").style.display = "none";
+  $("remoteOverlay").classList.remove("show");
+  $("remoteStopBtn").disabled = true;
+  $("remoteStatus").textContent = "stream dihentikan";
+  $("remoteStatus").className = "status";
+  if (aSourceBuffer) { try { aSourceBuffer.abort(); } catch(e){} }
+  aQueue = [];
+}
+
+/* =====================================================================
+   FON B
+   ===================================================================== */
+function startFonB() {
+  role = "B";
+  $("modePanel").classList.add("hide");
+  $("panelB").classList.remove("hide");
+  bindVisibilityB();
+}
+
+function tryPairB() {
+  const code = $("pairInputB").value.trim().toUpperCase();
+  if (code.length !== CODE_LEN) {
+    $("pairStatusB").textContent = "kod mesti 6 aksara";
+    $("pairStatusB").className = "status err";
+    return;
+  }
+  $("pairStatusB").textContent = "menyambung...";
+  $("pairStatusB").className = "status";
+
+  if (peer) { try { peer.destroy(); } catch(e){} peer = null; }
+
+  peer = new Peer(undefined, { debug: 1 });
+  peer.on("open", () => {
+    const targetId = peerIdFromCode(code);
+    conn = peer.connect(targetId, { reliable: true });
+    conn.on("open", () => {
+      $("pairStatusB").textContent = "pairing berjaya — hidupkan kamera";
+      $("pairStatusB").className = "status ok";
+      $("bStartBtn").disabled = false;
+      startHeartbeatB();
+    });
+    conn.on("data", (data) => {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "remote_stop") {
+        stopBCamera();
+        $("pairStatusB").textContent = "dihentikan oleh Fon A";
+        $("pairStatusB").className = "status";
+      } else if (data.type === "remote_facing") {
+        bFacing = data.facing;
+        updateBFacingUI();
+        if (bStream) startBCamera();
+      } else if (data.type === "request_camera") {
+        if (!bStream) startBCamera();
+        else startRecorderB();
+      }
+    });
+    conn.on("close", () => {
+      $("pairStatusB").textContent = "sambungan tertutup";
+      $("pairStatusB").className = "status err";
+      stopBCamera();
+    });
+  });
+  peer.on("error", (err) => {
+    if (err.type === "peer-unavailable") {
+      $("pairStatusB").textContent = "kod tidak dijumpai — semak kod";
+      $("pairStatusB").className = "status err";
+    } else {
+      $("pairStatusB").textContent = "ralat: " + err.type;
+      $("pairStatusB").className = "status err";
+    }
+  });
+}
+
+/* ---------- Kamera + MediaRecorder + PiP ---------- */
+let bStream = null;
+let bFacing = "environment";
+let recorder = null;
+let heartbeatTimerB = null;
+let pipVideo = null;
+let pipActive = false;
+
+function updateBFacingUI() {
+  $("bFrontBtn").classList.toggle("active", bFacing === "user");
+  $("bBackBtn").classList.toggle("active", bFacing === "environment");
+}
+
+async function startBCamera() {
+  try {
+    if (bStream) bStream.getTracks().forEach(t => t.stop());
+    bStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: bFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    $("bPreview").srcObject = bStream;
+    $("bPreview").style.display = "block";
+    await $("bPreview").play();
+    $("bStatus").textContent = `kamera Fon B aktif (${bFacing === "user" ? "depan" : "belakang"})`;
+    $("bStatus").className = "status live";
+    $("bStartBtn").disabled = true;
+    $("bStopBtn").disabled = false;
+    $("bPipBtn").disabled = false;
+    updateBFacingUI();
+
+    await requestWakeLock();
+    sendCameraOn();
+    startRecorderB();
+  } catch (e) {
+    $("bStatus").textContent = "gagal: " + e.message;
+    $("bStatus").className = "status err";
+  }
+}
+
+function stopBCamera() {
+  stopRecorderB();
+  exitPiP();
+  if (bStream) { bStream.getTracks().forEach(t => t.stop()); bStream = null; }
+  $("bPreview").srcObject = null;
+  $("bPreview").style.display = "none";
+  $("bStatus").textContent = "kamera Fon B dimatikan";
+  $("bStatus").className = "status";
+  $("bStartBtn").disabled = !conn || !conn.open;
+  $("bStopBtn").disabled = true;
+  $("bPipBtn").disabled = true;
+  $("bFrontBtn").classList.remove("active");
+  $("bBackBtn").classList.remove("active");
+  sendCameraOff();
+}
+
+/* MediaRecorder: rekod WebM, hantar chunk melalui DataConnection */
+function startRecorderB() {
+  if (!bStream || !conn || !conn.open) return;
+  stopRecorderB();
+
+  let mime = RECORDER_MIME;
+  if (!MediaRecorder.isTypeSupported(mime)) {
+    mime = MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "";
+  }
+  const opts = mime ? { mimeType: mime, videoBitsPerSecond: 800000 } : {};
+  recorder = new MediaRecorder(bStream, opts);
+
+  recorder.ondataavailable = async (ev) => {
+    if (ev.data && ev.data.size > 0 && conn && conn.open) {
+      try {
+        const buf = await ev.data.arrayBuffer();
+        conn.send(buf);
+      } catch (e) {}
+    }
+  };
+  recorder.onstop = () => {};
+  recorder.onerror = (e) => {
+    $("bStatus").textContent = "recorder ralat: " + (e.error || e);
+    $("bStatus").className = "status err";
+  };
+  recorder.start(300);
+  $("bStatus").textContent = `kamera Fon B aktif (${bFacing === "user" ? "depan" : "belakang"}) — streaming`;
+  $("bStatus").className = "status live";
+}
+
+function stopRecorderB() {
+  if (recorder) {
+    try { if (recorder.state !== "inactive") recorder.stop(); } catch(e){}
+    recorder = null;
+  }
+}
+
+function sendCameraOn() {
+  if (conn && conn.open) conn.send({ type: "camera_on", facing: bFacing });
+}
+function sendCameraOff() {
+  if (conn && conn.open) conn.send({ type: "camera_off" });
+}
+
+/* ---------- PiP ---------- */
+async function enterPiP() {
+  if (!bStream) return;
+  if (!document.pictureInPictureEnabled && !("pictureInPictureEnabled" in document)) {
+    $("bPipStatus").textContent = "PiP tidak disokong browser ini";
+    $("bPipStatus").className = "status err";
+    return;
+  }
+
+  // Guna <video> tersembunyi khas untuk PiP — bukan preview utama
+  if (!pipVideo) {
+    pipVideo = document.createElement("video");
+    pipVideo.muted = true;
+    pipVideo.playsInline = true;
+    pipVideo.autoplay = true;
+    pipVideo.style.position = "fixed";
+    pipVideo.style.right = "-9999px";
+    pipVideo.style.bottom = "-9999px";
+    pipVideo.style.width = "1px";
+    pipVideo.style.height = "1px";
+    document.body.appendChild(pipVideo);
+  }
+  pipVideo.srcObject = bStream;
+  await pipVideo.play().catch(() => {});
+
+  try {
+    await pipVideo.requestPictureInPicture();
+    pipActive = true;
+    $("bPipStatus").textContent = "PiP aktif — kamera kekal hidup walaupun keluar app";
+    $("bPipStatus").className = "status live";
+    $("bPipBtn").textContent = "PiP Aktif";
+
+    pipVideo.addEventListener("leavepictureinpicture", () => {
+      pipActive = false;
+      $("bPipStatus").textContent = "PiP ditutup — kamera mungkin berhenti bila keluar app";
+      $("bPipStatus").className = "status warn";
+      $("bPipBtn").textContent = "PiP (Kekal Bila Keluar)";
+    }, { once: true });
+  } catch (e) {
+    $("bPipStatus").textContent = "PiP gagal: " + e.message;
+    $("bPipStatus").className = "status err";
+  }
+}
+
+function exitPiP() {
+  if (document.pictureInPictureElement) {
+    document.exitPictureInPicture().catch(() => {});
+  }
+  pipActive = false;
+  $("bPipStatus").textContent = "PiP belum aktif";
+  $("bPipStatus").className = "status";
+  $("bPipBtn").textContent = "PiP (Kekal Bila Keluar)";
+}
+
+/* ---------- Heartbeat + visibility ---------- */
+function startHeartbeatB() {
+  if (heartbeatTimerB) clearInterval(heartbeatTimerB);
+  heartbeatTimerB = setInterval(() => {
+    if (conn && conn.open) conn.send({ type: "heartbeat" });
+  }, HEARTBEAT_MS);
+}
+
+function bindVisibilityB() {
+  document.addEventListener("visibilitychange", async () => {
+    if (!conn || !conn.open) return;
+    if (document.visibilityState === "hidden") {
+      conn.send({ type: "bg" });
+    } else {
+      conn.send({ type: "resume" });
+      await requestWakeLock();
+      if (bStream) {
+        const live = bStream.getVideoTracks().some(t => t.readyState === "live");
+        if (!live) retryCameraB();
+        else startRecorderB();
+      }
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (conn && conn.open) conn.send({ type: "bg" });
+  });
+  window.addEventListener("pageshow", () => {
+    if (conn && conn.open) conn.send({ type: "resume" });
+  });
+}
+
+async function retryCameraB() {
+  for (let i = 0; i < 5; i++) {
+    try { await startBCamera(); return; }
+    catch (e) { await new Promise(r => setTimeout(r, 3000)); }
+  }
+}
+
+/* =====================================================================
+   KAMERA SENDIRI FON A
+   ===================================================================== */
+let selfStream = null;
+let selfFacing = "environment";
+
+async function startSelfCamera() {
+  try {
+    if (selfStream) selfStream.getTracks().forEach(t => t.stop());
+    selfStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: selfFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    $("selfPreview").srcObject = selfStream;
+    $("selfPreview").style.display = "block";
+    await $("selfPreview").play();
+    $("selfStatus").textContent = `kamera sendiri aktif (${selfFacing === "user" ? "depan" : "belakang"})`;
+    $("selfStatus").className = "status live";
+    $("selfStartBtn").disabled = true;
+    $("selfStopBtn").disabled = false;
+    $("selfFrontBtn").classList.toggle("active", selfFacing === "user");
+    $("selfBackBtn").classList.toggle("active", selfFacing === "environment");
+  } catch (e) {
+    $("selfStatus").textContent = "gagal: " + e.message;
+    $("selfStatus").className = "status err";
+  }
+}
+
+function stopSelfCamera() {
+  if (selfStream) { selfStream.getTracks().forEach(t => t.stop()); selfStream = null; }
+  $("selfPreview").srcObject = null;
+  $("selfPreview").style.display = "none";
+  $("selfStatus").textContent = "kamera sendiri dimatikan";
+  $("selfStatus").className = "status";
+  $("selfStartBtn").disabled = false;
+  $("selfStopBtn").disabled = true;
+  $("selfFrontBtn").classList.remove("active");
+  $("selfBackBtn").classList.remove("active");
+}
+
+/* =====================================================================
+   BINDINGS
+   ===================================================================== */
+$("pickA").onclick = startFonA;
+$("pickB").onclick = startFonB;
+
+$("newCodeBtn").onclick = () => { createHost(); };
+$("copyCodeBtn").onclick = () => {
+  if (!myCode) return;
+  navigator.clipboard.writeText(myCode).then(() => {
+    $("codeStatus").textContent = "kod dicopy: " + myCode;
+    $("codeStatus").className = "status ok";
+  });
+};
+
+$("selfFrontBtn").onclick = () => { selfFacing = "user"; if (selfStream) startSelfCamera(); else updateSelfFacingUI(); };
+$("selfBackBtn").onclick = () => { selfFacing = "environment"; if (selfStream) startSelfCamera(); else updateSelfFacingUI(); };
+$("selfStartBtn").onclick = startSelfCamera;
+$("selfStopBtn").onclick = stopSelfCamera;
+
+function updateSelfFacingUI() {
+  $("selfFrontBtn").classList.toggle("active", selfFacing === "user");
+  $("selfBackBtn").classList.toggle("active", selfFacing === "environment");
+}
+
+$("remoteFrontBtn").onclick = () => { if (conn && conn.open) conn.send({ type: "remote_facing", facing: "user" }); };
+$("remoteBackBtn").onclick = () => { if (conn && conn.open) conn.send({ type: "remote_facing", facing: "environment" }); };
+$("remoteStopBtn").onclick = () => {
+  if (conn && conn.open) conn.send({ type: "remote_stop" });
+  clearRemote();
+};
+
+$("pairBtnB").onclick = tryPairB;
+$("pairInputB").addEventListener("keydown", (e) => { if (e.key === "Enter") tryPairB(); });
+$("bFrontBtn").onclick = () => { bFacing = "user"; updateBFacingUI(); if (bStream) startBCamera(); };
+$("bBackBtn").onclick = () => { bFacing = "environment"; updateBFacingUI(); if (bStream) startBCamera(); };
+$("bStartBtn").onclick = startBCamera;
+$("bStopBtn").onclick = stopBCamera;
+$("bPipBtn").onclick = enterPiP;
+</script>
 </body>
 </html>
